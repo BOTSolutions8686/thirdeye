@@ -2,9 +2,9 @@ import os
 import threading
 import time
 import logging
+import urllib.request
+import urllib.error
 from datetime import datetime
-from faster_whisper import WhisperModel
-from pyannote.audio import Pipeline
 from database import SessionLocal
 from models import Job, Transcript, UserSettings
 from services.notifications import send_transcript_ready_email, send_transcript_error_email
@@ -13,38 +13,54 @@ from services.summarizer import generate_summary
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Paths relative to this file
 WORKER_DIR = os.path.dirname(os.path.abspath(__file__))
 QUEUE_DIR = os.path.join(WORKER_DIR, "queue")
 TRANSCRIPTS_DIR = os.path.join(WORKER_DIR, "transcripts")
 
+# Transcription mode — read from env
+WHISPER_MODE = os.getenv("WHISPER_MODE", "local")  # local or remote
+WHISPER_REMOTE_URL = os.getenv("WHISPER_REMOTE_URL", "")  # e.g. http://100.72.154.108:8001
+TRANSCRIBER_API_KEY = os.getenv("TRANSCRIBER_API_KEY", "transcriber-key-change-me")
+
 
 class TranscriptionWorker:
     def __init__(self):
-        logger.info("Loading Whisper large-v3 model...")
-        self.model = WhisperModel(
-            model_size_or_path="large-v3",
-            device="cpu",
-            compute_type="int8"
-        )
-        logger.info("Whisper model loaded.")
-
-        logger.info("Loading pyannote diarization pipeline...")
-        hf_token = os.getenv("HF_TOKEN")
-        try:
-            self.diarization = Pipeline.from_pretrained(
-                "pyannote/speaker-diarization-3.1",
-                token=hf_token
-            )
-            logger.info("Diarization pipeline loaded.")
-        except Exception as e:
-            logger.warning(f"Diarization pipeline failed to load: {e}. Will transcribe without speaker labels.")
-            self.diarization = None
-
         self.QUEUE_DIR = QUEUE_DIR
         self.TRANSCRIPTS_DIR = TRANSCRIPTS_DIR
         self.poll_interval = 10
         self.running = False
+
+        if WHISPER_MODE == "local":
+            self._init_local()
+        else:
+            logger.info(f"Remote transcription mode — using {WHISPER_REMOTE_URL}")
+            self.model = None
+            self.diarization = None
+
+    def _init_local(self):
+        from faster_whisper import WhisperModel
+        from pyannote.audio import Pipeline
+
+        whisper_model_size = os.getenv("WHISPER_MODEL", "large-v3")
+        logger.info(f"Loading Whisper {whisper_model_size}...")
+        self.model = WhisperModel(whisper_model_size, device="cpu", compute_type="int8")
+        logger.info("Whisper model loaded.")
+
+        hf_token = os.getenv("HF_TOKEN")
+        if hf_token:
+            try:
+                logger.info("Loading pyannote diarization pipeline...")
+                self.diarization = Pipeline.from_pretrained(
+                    "pyannote/speaker-diarization-3.1",
+                    token=hf_token
+                )
+                logger.info("Diarization pipeline loaded.")
+            except Exception as e:
+                logger.warning(f"Diarization failed to load: {e}. Speaker labels disabled.")
+                self.diarization = None
+        else:
+            logger.info("No HF_TOKEN — diarization disabled.")
+            self.diarization = None
 
     def start(self):
         self.running = True
@@ -54,7 +70,6 @@ class TranscriptionWorker:
 
     def stop(self):
         self.running = False
-        logger.info("Transcription worker stopped.")
 
     def _run(self):
         while self.running:
@@ -88,6 +103,7 @@ class TranscriptionWorker:
 
     def _transcribe(self, job_id: int):
         db = SessionLocal()
+        user_settings = None
         try:
             job = db.query(Job).filter(Job.id == job_id).first()
 
@@ -97,104 +113,19 @@ class TranscriptionWorker:
 
             logger.info(f"Transcribing: {audio_path}")
 
-            # Check if mic file exists — if so merge tab + mic
-            mic_path = audio_path.replace("_tab.webm", "_mic.webm")
-            wav_path = audio_path.replace("_tab.webm", "_final.wav")
-            # Handle non-tab filenames (mic-only recording)
-            if not audio_path.endswith("_tab.webm"):
-                wav_path = audio_path.rsplit('.', 1)[0] + '.wav'
-                mic_path = None  # no separate mic file
-
-            if mic_path and os.path.exists(mic_path):
-                logger.info(f"Mic file found — merging tab + mic audio")
-                # Merge tab audio and mic audio — mix both streams
-                merge_cmd = (
-                    f'ffmpeg -y '
-                    f'-i "{audio_path}" '
-                    f'-i "{mic_path}" '
-                    f'-filter_complex "[0:a][1:a]amix=inputs=2:duration=longest:dropout_transition=0[aout]" '
-                    f'-map "[aout]" '
-                    f'-ar 16000 -ac 1 -f wav "{wav_path}" 2>/dev/null'
-                )
-                ret = os.system(merge_cmd)
-                if ret == 0 and os.path.exists(wav_path):
-                    process_path = wav_path
-                    logger.info(f"Merged to WAV: {wav_path}")
-                else:
-                    logger.warning("Merge failed — falling back to tab audio only")
-                    # Fall back to just tab audio
-                    convert_cmd = f'ffmpeg -y -i "{audio_path}" -ar 16000 -ac 1 -f wav "{wav_path}" 2>/dev/null'
-                    os.system(convert_cmd)
-                    process_path = wav_path if os.path.exists(wav_path) else audio_path
+            if WHISPER_MODE == "remote":
+                result = self._transcribe_remote(audio_path)
             else:
-                logger.info("No mic file — converting tab audio only")
-                # No mic file — just convert tab audio
-                wav_path = audio_path.rsplit('.', 1)[0] + '.wav'
-                convert_cmd = f'ffmpeg -y -i "{audio_path}" -ar 16000 -ac 1 -f wav "{wav_path}" 2>/dev/null'
-                ret = os.system(convert_cmd)
-                if ret == 0 and os.path.exists(wav_path):
-                    process_path = wav_path
-                    logger.info(f"Converted to WAV: {wav_path}")
-                else:
-                    process_path = audio_path
-                    logger.warning("WAV conversion failed, using original file")
+                result = self._transcribe_local(audio_path)
 
-            # Step 1 — Whisper transcription with timestamps
-            segments, info = self.model.transcribe(
-                process_path,
-                language=None,           # auto-detect per segment
-                beam_size=5,
-                vad_filter=False,
-                word_timestamps=False,
-                condition_on_previous_text=False,  # prevents language bleeding between segments
-                temperature=0.0          # deterministic — reduces hallucination
-            )
-            whisper_segments = list(segments)
-            logger.info(f"Whisper done. {len(whisper_segments)} segments.")
-
-            # Step 2 — Diarization (who spoke when)
-            if self.diarization is not None:
-                try:
-                    logger.info("Running diarization...")
-                    diarization_result = self.diarization(process_path)
-                    logger.info(f"Diarization done. Type: {type(diarization_result).__name__}, attrs: {[a for a in dir(diarization_result) if not a.startswith('_')][:10]}")
-
-                    # Build speaker turn list
-                    speaker_turns = []
-                    # pyannote 4.x returns DiarizeOutput — extract Annotation from it
-                    annotation = diarization_result.speaker_diarization
-                    for turn, _, speaker in annotation.itertracks(yield_label=True):
-                        speaker_turns.append((turn.start, turn.end, speaker))
-                    logger.info(f"Found {len(speaker_turns)} speaker turns")
-
-                    # Merge Whisper segments with speaker labels
-                    transcript_lines = []
-                    for seg in whisper_segments:
-                        seg_mid = (seg.start + seg.end) / 2
-                        speaker = self._find_speaker(seg_mid, speaker_turns)
-                        label = self._format_speaker(speaker)
-                        transcript_lines.append(f"{label}: {seg.text.strip()}")
-
-                    transcript_text = "\n".join(transcript_lines)
-
-                except Exception as e:
-                    logger.warning(f"Diarization failed, falling back to plain transcript: {e}")
-                    transcript_text = "\n".join([s.text.strip() for s in whisper_segments])
-            else:
-                # No diarization — plain transcript
-                transcript_text = "\n".join([s.text.strip() for s in whisper_segments])
-
-            word_count = len(transcript_text.split())
+            transcript_text = result["transcript"]
+            word_count = result["word_count"]
 
             transcript_file = os.path.join(self.TRANSCRIPTS_DIR, f"{job.id}.txt")
             with open(transcript_file, "w", encoding="utf-8") as f:
                 f.write(transcript_text)
 
-            transcript = Transcript(
-                job_id=job.id,
-                raw_text=transcript_text,
-                word_count=word_count
-            )
+            transcript = Transcript(job_id=job.id, raw_text=transcript_text, word_count=word_count)
             db.add(transcript)
 
             job.status = "COMPLETED"
@@ -203,18 +134,10 @@ class TranscriptionWorker:
             db.commit()
             logger.info(f"Job {job.id} completed. Words: {word_count}")
 
-            # Get user settings for summarization and notification
-            user_settings = None
             if job.user_id:
                 user_settings = db.query(UserSettings).filter(UserSettings.user_id == job.user_id).first()
 
-            # Generate summary if LLM configured
             summary = generate_summary(transcript_text, job.meeting_title or "Meeting", user_settings)
-            if summary:
-                logger.info(f"Summary generated for job {job.id}")
-            else:
-                logger.info(f"No summary generated for job {job.id}")
-
             send_transcript_ready_email(job, transcript, summary, user_settings)
 
         except Exception as e:
@@ -230,32 +153,107 @@ class TranscriptionWorker:
         finally:
             db.close()
 
+    def _transcribe_remote(self, audio_path: str) -> dict:
+        """Send audio to remote transcriber service and get transcript back."""
+        if not WHISPER_REMOTE_URL:
+            raise ValueError("WHISPER_REMOTE_URL not configured")
+
+        url = f"{WHISPER_REMOTE_URL.rstrip('/')}/transcribe?api_key={TRANSCRIBER_API_KEY}"
+
+        with open(audio_path, "rb") as f:
+            audio_data = f.read()
+
+        filename = os.path.basename(audio_path)
+        boundary = "----ThirdEyeBoundary"
+        body = (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+            f"Content-Type: audio/webm\r\n\r\n"
+        ).encode() + audio_data + f"\r\n--{boundary}--\r\n".encode()
+
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST"
+        )
+
+        logger.info(f"Sending to remote transcriber: {url}")
+        with urllib.request.urlopen(req, timeout=600) as response:
+            import json
+            result = json.loads(response.read())
+            logger.info(f"Remote transcription done. Words: {result.get('word_count', 0)}")
+            return result
+
+    def _transcribe_local(self, audio_path: str) -> dict:
+        """Run Whisper locally."""
+        # Convert to WAV first
+        wav_path = audio_path.rsplit('.', 1)[0] + '_converted.wav'
+        ret = os.system(f'ffmpeg -y -i "{audio_path}" -ar 16000 -ac 1 -f wav "{wav_path}" 2>/dev/null')
+        process_path = wav_path if ret == 0 and os.path.exists(wav_path) else audio_path
+        logger.info(f"Converted to WAV: {process_path}")
+
+        segments, info = self.model.transcribe(
+            process_path,
+            language=None,
+            beam_size=5,
+            vad_filter=False,
+            word_timestamps=False,
+            condition_on_previous_text=False,
+            temperature=0.0
+        )
+        whisper_segments = list(segments)
+        logger.info(f"Whisper done. {len(whisper_segments)} segments.")
+
+        if self.diarization and len(whisper_segments) > 0:
+            try:
+                logger.info("Running diarization...")
+                diarization_result = self.diarization(process_path)
+                annotation = diarization_result.speaker_diarization
+                speaker_turns = []
+                for turn, _, speaker in annotation.itertracks(yield_label=True):
+                    if turn.start is not None and turn.end is not None:
+                        speaker_turns.append((turn.start, turn.end, speaker))
+                logger.info(f"Found {len(speaker_turns)} speaker turns")
+
+                lines = []
+                for seg in whisper_segments:
+                    mid = (seg.start + seg.end) / 2
+                    speaker = self._find_speaker(mid, speaker_turns)
+                    label = self._format_speaker(speaker)
+                    lines.append(f"{label}: {seg.text.strip()}")
+                transcript_text = "\n".join(lines)
+            except Exception as e:
+                logger.warning(f"Diarization failed: {e}")
+                transcript_text = "\n".join([s.text.strip() for s in whisper_segments])
+        else:
+            transcript_text = "\n".join([s.text.strip() for s in whisper_segments])
+
+        # Cleanup temp WAV
+        if os.path.exists(wav_path):
+            try: os.unlink(wav_path)
+            except: pass
+
+        return {"transcript": transcript_text, "word_count": len(transcript_text.split())}
+
     def _find_speaker(self, timestamp, speaker_turns):
-        """Find which speaker was talking at a given timestamp."""
         if not speaker_turns:
             return "SPEAKER_00"
         for start, end, speaker in speaker_turns:
-            if start is not None and end is not None:
-                if start <= timestamp <= end:
-                    return speaker
-        # If no match, find closest speaker turn
-        valid_turns = [(s, e, sp) for s, e, sp in speaker_turns if s is not None and e is not None]
-        if not valid_turns:
+            if start is not None and end is not None and start <= timestamp <= end:
+                return speaker
+        valid = [(s, e, sp) for s, e, sp in speaker_turns if s is not None and e is not None]
+        if not valid:
             return "SPEAKER_00"
-        closest = min(valid_turns, key=lambda t: min(abs(timestamp - t[0]), abs(timestamp - t[1])))
-        return closest[2]
+        return min(valid, key=lambda t: min(abs(timestamp - t[0]), abs(timestamp - t[1])))[2]
 
     def _format_speaker(self, speaker_id):
-        """Convert pyannote speaker ID to readable label."""
-        # pyannote returns SPEAKER_00, SPEAKER_01 etc
         try:
-            num = int(speaker_id.split("_")[-1]) + 1
-            return f"Speaker {num}"
-        except Exception:
+            return f"Speaker {int(speaker_id.split('_')[-1]) + 1}"
+        except:
             return speaker_id
 
 
-# Single worker instance
 worker = TranscriptionWorker()
 
 def start_worker():

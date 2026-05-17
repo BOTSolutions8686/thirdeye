@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+faster-whisper
+pyannote.audio
+python-dotenv
+python-multipart
+aiofiles
