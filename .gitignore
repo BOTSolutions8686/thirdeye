@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# Environment
+.env
+.env.*
+venv/
+env/
+.venv/
+
+# Database
+*.db
+*.sqlite3
+
+# Audio/transcript files
+backend/queue/
+backend/transcripts/
+
+# Logs
+*.log
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Node
+node_modules/
+
+# Temp files
+*.tmp
+*.bak
+*.save
+main.py.save
+
+# HuggingFace cache (large model files)
+.cache/
+
+# iCloud
+*.icloud

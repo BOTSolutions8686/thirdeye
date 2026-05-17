@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ThirdEye — BOT Solutions</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Inter', sans-serif; box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f5f7fa; color: #1a1a2e; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+    .card-hover:hover { border-color: #1a6fc4; box-shadow: 0 4px 12px rgba(26,111,196,0.1); transition: all 0.15s; cursor: pointer; }
+    .btn-primary { background: #1a6fc4; color: white; border: none; border-radius: 6px; padding: 9px 18px; font-size: 14px; font-weight: 500; cursor: pointer; transition: background 0.15s; font-family: inherit; }
+    .btn-primary:hover { background: #1558a0; }
+    .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
+    .btn-secondary { background: white; color: #64748b; border: 1px solid #e2e8f0; border-radius: 6px; padding: 9px 18px; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 0.15s; font-family: inherit; }
+    .btn-secondary:hover { border-color: #1a6fc4; color: #1a6fc4; }
+    .btn-danger { background: white; color: #dc2626; border: 1px solid #fca5a5; border-radius: 6px; padding: 9px 18px; font-size: 14px; font-weight: 500; cursor: pointer; font-family: inherit; }
+    .btn-danger:hover { background: #fee2e2; }
+    .input { background: white; border: 1px solid #e2e8f0; border-radius: 6px; padding: 9px 12px; font-size: 14px; color: #1a1a2e; outline: none; width: 100%; transition: border-color 0.15s; font-family: inherit; }
+    .input:focus { border-color: #1a6fc4; box-shadow: 0 0 0 3px rgba(26,111,196,0.1); }
+    .label { font-size: 12px; color: #64748b; font-weight: 500; margin-bottom: 6px; display: block; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px; }
+    .badge-completed { background: #dcfce7; color: #16a34a; }
+    .badge-error { background: #fee2e2; color: #dc2626; }
+    .badge-pending { background: #fef3c7; color: #d97706; }
+    .badge-processing { background: #dbeafe; color: #2563eb; }
+    .nav-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 12px; border-radius: 6px; border: none; background: none; font-family: inherit; font-size: 14px; font-weight: 500; color: #64748b; cursor: pointer; transition: all 0.15s; }
+    .nav-item:hover { background: #f5f7fa; color: #1a1a2e; }
+    .nav-item.active { background: #e8f1fb; color: #1a6fc4; }
+    .spin { animation: spin 1s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .fade-in { animation: fadeIn 0.2s ease; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 3px; }
+    .divider { border: none; border-top: 1px solid #e2e8f0; }
+    .sidebar { width: 220px; min-height: 100vh; background: white; border-right: 1px solid #e2e8f0; flex-shrink: 0; position: relative; }
+    .layout { display: flex; min-height: 100vh; }
+    .content { flex: 1; padding: 32px; max-width: 900px; }
+    .section-title { font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; padding: 0 12px; }
+    .form-row { display: flex; gap: 12px; }
+    .form-row > div { flex: 1; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+  const { useState, useEffect } = React;
+
+  const TOKEN_KEY = 'thirdeye_token';
+  const URL_KEY = 'thirdeye_url';
+
+  // ---- HELPERS ----
+  function formatDate(iso) {
+    return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function Badge({ status }) {
+    const cls = { COMPLETED: 'badge-completed', ERROR: 'badge-error', PENDING: 'badge-pending', PROCESSING: 'badge-processing' };
+    return <span className={`badge ${cls[status] || 'badge-pending'}`}>{status}</span>;
+  }
+
+  function Spinner({ size = 18 }) {
+    return <div className="spin" style={{ width: size, height: size, border: '2px solid #e2e8f0', borderTop: '2px solid #1a6fc4', borderRadius: '50%', display: 'inline-block', flexShrink: 0 }} />;
+  }
+
+  function Logo() {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ width: 32, height: 32, background: '#1a6fc4', borderRadius: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 700, fontSize: 12, flexShrink: 0 }}>3E</div>
+        <div>
+          <div style={{ fontWeight: 700, fontSize: 15, color: '#1a1a2e', lineHeight: 1.2 }}>ThirdEye</div>
+          <div style={{ fontSize: 10, color: '#94a3b8', lineHeight: 1.2 }}>by BOT Solutions</div>
+        </div>
+      </div>
+    );
+  }
+
+  function authHeaders(token) {
+    return { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+  }
+
+  // ---- LOGIN ----
+  function Login({ backendUrl, setBackendUrl, onLogin }) {
+    const [email, setEmail] = useState('');
+    const [password, setPassword] = useState('');
+    const [error, setError] = useState('');
+    const [loading, setLoading] = useState(false);
+    const [showRegister, setShowRegister] = useState(false);
+    const [fullName, setFullName] = useState('');
+
+    async function handleLogin() {
+      if (!email || !password) { setError('Email and password required.'); return; }
+      setLoading(true); setError('');
+      try {
+        const form = new FormData();
+        form.append('username', email);
+        form.append('password', password);
+        const res = await fetch(`${backendUrl.replace(/\/$/, '')}/auth/login`, { method: 'POST', body: form });
+        if (!res.ok) { const d = await res.json(); throw new Error(d.detail || 'Login failed'); }
+        const data = await res.json();
+        localStorage.setItem(TOKEN_KEY, data.access_token);
+        localStorage.setItem(URL_KEY, backendUrl.replace(/\/$/, ''));
+        onLogin(data.access_token, backendUrl.replace(/\/$/, ''));
+      } catch (e) { setError(e.message); }
+      finally { setLoading(false); }
+    }
+
+    async function handleRegister() {
+      if (!email || !password) { setError('Email and password required.'); return; }
+      setLoading(true); setError('');
+      try {
+        const res = await fetch(`${backendUrl.replace(/\/$/, '')}/auth/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password, full_name: fullName || undefined })
+        });
+        if (!res.ok) { const d = await res.json(); throw new Error(d.detail || 'Registration failed'); }
+        // Auto login after register
+        await handleLogin();
+      } catch (e) { setError(e.message); setLoading(false); }
+    }
+
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#f5f7fa', padding: 24 }}>
+        <div className="card fade-in" style={{ width: '100%', maxWidth: 420, padding: 36 }}>
+          <div style={{ marginBottom: 28 }}><Logo /></div>
+          <h2 style={{ fontSize: 20, fontWeight: 700, marginBottom: 6 }}>{showRegister ? 'Create account' : 'Sign in'}</h2>
+          <p style={{ fontSize: 13, color: '#64748b', marginBottom: 24 }}>
+            {showRegister ? 'Register to access ThirdEye.' : 'Sign in to your ThirdEye account.'}
+          </p>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <label className="label">Backend URL</label>
+              <input className="input" style={{ fontFamily: 'monospace' }} value={backendUrl} onChange={e => setBackendUrl(e.target.value)} placeholder="http://localhost:8000" />
+            </div>
+            {showRegister && (
+              <div>
+                <label className="label">Full Name <span style={{ color: '#94a3b8', fontWeight: 400 }}>(optional)</span></label>
+                <input className="input" value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Your name" />
+              </div>
+            )}
+            <div>
+              <label className="label">Email</label>
+              <input className="input" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@company.com" onKeyDown={e => e.key === 'Enter' && handleLogin()} />
+            </div>
+            <div>
+              <label className="label">Password</label>
+              <input className="input" type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" onKeyDown={e => e.key === 'Enter' && (showRegister ? handleRegister() : handleLogin())} />
+            </div>
+            {error && <div style={{ fontSize: 13, color: '#dc2626', background: '#fee2e2', padding: '8px 12px', borderRadius: 6 }}>{error}</div>}
+            <button className="btn-primary" onClick={showRegister ? handleRegister : handleLogin} disabled={loading} style={{ padding: '11px', width: '100%' }}>
+              {loading ? 'Please wait...' : (showRegister ? 'Create Account' : 'Sign In →')}
+            </button>
+            <button onClick={() => { setShowRegister(!showRegister); setError(''); }} style={{ background: 'none', border: 'none', color: '#1a6fc4', fontSize: 13, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>
+              {showRegister ? 'Already have an account? Sign in' : "Don't have an account? Register"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- MEETINGS LIST ----
+  function MeetingsList({ token, backendUrl, onSelect }) {
+    const [items, setItems] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+
+    async function load() {
+      setLoading(true); setError('');
+      try {
+        const res = await fetch(`${backendUrl}/transcripts/?limit=50`, { headers: authHeaders(token) });
+        if (!res.ok) throw new Error();
+        setItems(await res.json());
+      } catch { setError('Failed to load.'); }
+      finally { setLoading(false); }
+    }
+
+    useEffect(() => { load(); }, []);
+
+    const completed = items.filter(i => i.status === 'COMPLETED').length;
+    const processing = items.filter(i => ['PROCESSING', 'PENDING'].includes(i.status)).length;
+
+    if (loading) return <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '60px 0', color: '#64748b', fontSize: 14 }}><Spinner /> Loading meetings...</div>;
+
+    return (
+      <div className="fade-in">
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 16, marginBottom: 28 }}>
+          {[{ label: 'Total', value: items.length, color: '#1a6fc4' }, { label: 'Completed', value: completed, color: '#16a34a' }, { label: 'Processing', value: processing, color: '#d97706' }].map(s => (
+            <div key={s.label} className="card" style={{ padding: 20 }}>
+              <div style={{ fontSize: 28, fontWeight: 700, color: s.color }}>{s.value}</div>
+              <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>{s.label}</div>
+            </div>
+          ))}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <h2 style={{ fontSize: 18, fontWeight: 600 }}>Recordings</h2>
+          <button className="btn-secondary" onClick={load} style={{ fontSize: 13, padding: '6px 14px' }}>↻ Refresh</button>
+        </div>
+        {error && <div style={{ padding: 14, background: '#fee2e2', borderRadius: 8, color: '#dc2626', fontSize: 14, marginBottom: 16 }}>{error}</div>}
+        {items.length === 0 && !error && (
+          <div className="card" style={{ padding: '60px 24px', textAlign: 'center' }}>
+            <div style={{ fontSize: 40, marginBottom: 16 }}>🎙</div>
+            <p style={{ fontWeight: 600, fontSize: 16, marginBottom: 8 }}>No recordings yet</p>
+            <p style={{ fontSize: 14, color: '#64748b', marginBottom: 20 }}>Use the recorder to capture your first meeting.</p>
+            <a href="/recorder" target="_blank"><button className="btn-primary">Open Recorder</button></a>
+          </div>
+        )}
+        <div className="card" style={{ overflow: 'hidden' }}>
+          {items.map((t, i) => (
+            <div key={t.job_id} onClick={() => onSelect(t.job_id)} className="card-hover"
+              style={{ padding: '14px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, borderBottom: i < items.length - 1 ? '1px solid #e2e8f0' : 'none' }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ marginBottom: 4 }}><Badge status={t.status} /></div>
+                <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.meeting_title || 'Untitled Meeting'}</div>
+                <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 3 }}>{formatDate(t.created_at)}</div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexShrink: 0 }}>
+                {t.word_count && <span style={{ fontSize: 12, color: '#64748b' }}>{t.word_count} words</span>}
+                <span style={{ color: '#1a6fc4', fontSize: 18 }}>›</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // ---- TRANSCRIPT DETAIL ----
+  function TranscriptDetail({ token, backendUrl, jobId, onBack }) {
+    const [data, setData] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const [copied, setCopied] = useState(false);
+
+    useEffect(() => {
+      fetch(`${backendUrl}/transcripts/${jobId}`, { headers: authHeaders(token) })
+        .then(r => { if (!r.ok) throw new Error(); return r.json(); })
+        .then(setData).catch(() => setError('Failed to load.'))
+        .finally(() => setLoading(false));
+    }, [jobId]);
+
+    if (loading) return <div style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '60px 0', color: '#64748b', fontSize: 14 }}><Spinner /> Loading...</div>;
+
+    return (
+      <div className="fade-in" style={{ maxWidth: 760 }}>
+        <button className="btn-secondary" onClick={onBack} style={{ marginBottom: 20, fontSize: 13, padding: '6px 14px' }}>← Back</button>
+        {error ? <div style={{ padding: 16, background: '#fee2e2', borderRadius: 8, color: '#dc2626' }}>{error}</div> : (
+          <div className="card" style={{ padding: 28 }}>
+            <div style={{ marginBottom: 20 }}>
+              <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 8 }}>{data?.meeting_title || 'Untitled Meeting'}</h1>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 13, color: '#64748b', flexWrap: 'wrap' }}>
+                <Badge status={data?.status} />
+                <span>{data?.created_at && formatDate(data.created_at)}</span>
+                {data?.word_count && <span>{data.word_count} words</span>}
+              </div>
+            </div>
+            <hr className="divider" style={{ margin: '20px 0' }} />
+            {data?.status === 'ERROR'
+              ? <div style={{ padding: 16, background: '#fee2e2', border: '1px solid #fca5a5', borderRadius: 8 }}>
+                  <p style={{ color: '#dc2626', fontWeight: 600, marginBottom: 4 }}>Transcription failed</p>
+                  <p style={{ color: '#7f1d1d', fontSize: 13, fontFamily: 'monospace' }}>{data.error_message}</p>
+                </div>
+              : <div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+                    <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Transcript</span>
+                    <button className="btn-secondary" onClick={() => { navigator.clipboard.writeText(data?.transcript_text || ''); setCopied(true); setTimeout(() => setCopied(false), 2000); }} style={{ fontSize: 12, padding: '4px 12px' }}>
+                      {copied ? '✓ Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <div style={{ background: '#f5f7fa', border: '1px solid #e2e8f0', borderRadius: 8, padding: 20, maxHeight: 420, overflowY: 'auto' }}>
+                    <pre style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-wrap', lineHeight: 1.8, fontFamily: 'inherit' }}>{data?.transcript_text || 'No transcript available.'}</pre>
+                  </div>
+                </div>
+            }
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---- SETTINGS ----
+  function SettingsPage({ token, backendUrl, user, onLogout }) {
+    const [settings, setSettings] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [saving, setSaving] = useState(false);
+    const [testing, setTesting] = useState(false);
+    const [saved, setSaved] = useState(false);
+    const [testResult, setTestResult] = useState(null);
+
+    useEffect(() => {
+      fetch(`${backendUrl}/settings/`, { headers: authHeaders(token) })
+        .then(r => r.json()).then(setSettings).finally(() => setLoading(false));
+    }, []);
+
+    async function handleSave() {
+      setSaving(true); setSaved(false);
+      try {
+        const res = await fetch(`${backendUrl}/settings/`, {
+          method: 'PUT',
+          headers: authHeaders(token),
+          body: JSON.stringify(settings)
+        });
+        if (!res.ok) throw new Error();
+        setSettings(await res.json());
+        setSaved(true); setTimeout(() => setSaved(false), 2000);
+      } catch { alert('Failed to save settings.'); }
+      finally { setSaving(false); }
+    }
+
+    async function handleTestSmtp() {
+      setTesting(true); setTestResult(null);
+      try {
+        const res = await fetch(`${backendUrl}/settings/test-smtp`, { method: 'POST', headers: authHeaders(token) });
+        setTestResult(await res.json());
+      } catch { setTestResult({ success: false, error: 'Request failed' }); }
+      finally { setTesting(false); }
+    }
+
+    function update(field, value) {
+      setSettings(prev => ({ ...prev, [field]: value }));
+    }
+
+    if (loading || !settings) return <div style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '60px 0', color: '#64748b', fontSize: 14 }}><Spinner /> Loading settings...</div>;
+
+    return (
+      <div className="fade-in" style={{ maxWidth: 640 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
+          <div>
+            <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>Settings</h2>
+            <p style={{ fontSize: 13, color: '#64748b' }}>Signed in as <strong>{user?.email}</strong></p>
+          </div>
+          <button className="btn-danger" onClick={onLogout} style={{ fontSize: 13, padding: '6px 14px' }}>Sign Out</button>
+        </div>
+
+        {/* Notification */}
+        <div className="card" style={{ padding: 24, marginBottom: 16 }}>
+          <h3 style={{ fontSize: 13, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 16 }}>Notifications</h3>
+          <div>
+            <label className="label">Notification Email</label>
+            <input className="input" type="email" value={settings.notification_email || ''} onChange={e => update('notification_email', e.target.value)} placeholder="where to send transcripts" />
+            <p style={{ fontSize: 12, color: '#94a3b8', marginTop: 6 }}>Transcript emails will be sent here when recordings are complete.</p>
+          </div>
+        </div>
+
+        {/* SMTP */}
+        <div className="card" style={{ padding: 24, marginBottom: 16 }}>
+          <h3 style={{ fontSize: 13, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>SMTP Configuration</h3>
+          <p style={{ fontSize: 13, color: '#94a3b8', marginBottom: 16 }}>Leave blank to use server defaults from .env</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="form-row">
+              <div>
+                <label className="label">SMTP Host</label>
+                <input className="input" value={settings.smtp_host || ''} onChange={e => update('smtp_host', e.target.value)} placeholder="email-smtp.us-east-1.amazonaws.com" />
+              </div>
+              <div style={{ maxWidth: 100 }}>
+                <label className="label">Port</label>
+                <input className="input" type="number" value={settings.smtp_port || ''} onChange={e => update('smtp_port', parseInt(e.target.value) || null)} placeholder="587" />
+              </div>
+            </div>
+            <div className="form-row">
+              <div>
+                <label className="label">Username</label>
+                <input className="input" value={settings.smtp_username || ''} onChange={e => update('smtp_username', e.target.value)} placeholder="SMTP username" />
+              </div>
+              <div>
+                <label className="label">Password</label>
+                <input className="input" type="password" value={''} onChange={e => update('smtp_password', e.target.value)} placeholder="••••••••" />
+              </div>
+            </div>
+            <div>
+              <label className="label">From Address</label>
+              <input className="input" value={settings.smtp_from || ''} onChange={e => update('smtp_from', e.target.value)} placeholder="noreply@yourdomain.com" />
+            </div>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <button className="btn-secondary" onClick={handleTestSmtp} disabled={testing} style={{ fontSize: 13 }}>
+                {testing ? 'Sending...' : 'Send Test Email'}
+              </button>
+              {testResult && (
+                <span style={{ fontSize: 13, color: testResult.success ? '#16a34a' : '#dc2626' }}>
+                  {testResult.success ? `✓ ${testResult.message}` : `✗ ${testResult.error}`}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* LLM */}
+        <div className="card" style={{ padding: 24, marginBottom: 16 }}>
+          <h3 style={{ fontSize: 13, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 4 }}>AI Summarization</h3>
+          <p style={{ fontSize: 13, color: '#94a3b8', marginBottom: 16 }}>Configure an LLM to generate meeting summaries and action items.</p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div>
+              <label className="label">Provider</label>
+              <select className="input" value={settings.llm_provider || 'disabled'} onChange={e => update('llm_provider', e.target.value)}>
+                <option value="disabled">Disabled</option>
+                <option value="ollama">Ollama (local)</option>
+                <option value="anthropic">Anthropic (Claude)</option>
+                <option value="openai">OpenAI (GPT)</option>
+              </select>
+            </div>
+            {settings.llm_provider !== 'disabled' && (
+              <>
+                <div>
+                  <label className="label">Model</label>
+                  <input className="input" value={settings.llm_model || ''} onChange={e => update('llm_model', e.target.value)}
+                    placeholder={settings.llm_provider === 'ollama' ? 'qwen3:14b' : settings.llm_provider === 'anthropic' ? 'claude-haiku-4-5-20251001' : 'gpt-4o-mini'} />
+                </div>
+                {settings.llm_provider === 'ollama' && (
+                  <div>
+                    <label className="label">Ollama Base URL</label>
+                    <input className="input" value={settings.llm_base_url || ''} onChange={e => update('llm_base_url', e.target.value)} placeholder="http://localhost:11434" />
+                  </div>
+                )}
+                {(settings.llm_provider === 'anthropic' || settings.llm_provider === 'openai') && (
+                  <div>
+                    <label className="label">API Key</label>
+                    <input className="input" type="password" value={settings.llm_api_key || ''} onChange={e => update('llm_api_key', e.target.value)} placeholder="sk-..." />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        <button className="btn-primary" onClick={handleSave} disabled={saving} style={{ padding: '11px 24px' }}>
+          {saving ? 'Saving...' : saved ? '✓ Saved' : 'Save Settings'}
+        </button>
+      </div>
+    );
+  }
+
+  // ---- SIDEBAR ----
+  function Sidebar({ view, setView, onLogout }) {
+    return (
+      <div className="sidebar">
+        <div style={{ padding: 20, borderBottom: '1px solid #e2e8f0' }}><Logo /></div>
+        <div style={{ padding: '16px 12px' }}>
+          <p className="section-title">Navigation</p>
+          {[{ id: 'meetings', icon: '📋', label: 'Meetings' }, { id: 'settings', icon: '⚙️', label: 'Settings' }].map(n => (
+            <button key={n.id} className={`nav-item ${view === n.id || (n.id === 'meetings' && view === 'detail') ? 'active' : ''}`} onClick={() => setView(n.id)}>
+              <span style={{ fontSize: 16, width: 20, textAlign: 'center' }}>{n.icon}</span>{n.label}
+            </button>
+          ))}
+        </div>
+        <div style={{ padding: '12px', borderTop: '1px solid #e2e8f0', marginTop: 8 }}>
+          <a href="/recorder" target="_blank" style={{ textDecoration: 'none', display: 'block' }}>
+            <button className="btn-primary" style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '9px' }}>
+              🎙 Record Meeting
+            </button>
+          </a>
+        </div>
+        <div style={{ position: 'absolute', bottom: 20, left: 0, right: 0, padding: '0 20px' }}>
+          <p style={{ fontSize: 11, color: '#94a3b8' }}>ThirdEye v0.1.0</p>
+          <p style={{ fontSize: 11, color: '#94a3b8' }}>© 2026 BOT Solutions</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- APP ----
+  function App() {
+    const [token, setToken] = useState('');
+    const [backendUrl, setBackendUrl] = useState('http://localhost:8000');
+    const [user, setUser] = useState(null);
+    const [view, setView] = useState('meetings');
+    const [selectedJobId, setSelectedJobId] = useState(null);
+    const [authed, setAuthed] = useState(false);
+
+    useEffect(() => {
+      const t = localStorage.getItem(TOKEN_KEY);
+      const u = localStorage.getItem(URL_KEY);
+      if (t && u) {
+        setToken(t); setBackendUrl(u);
+        // Verify token still valid
+        fetch(`${u}/auth/me`, { headers: { Authorization: `Bearer ${t}` } })
+          .then(r => { if (!r.ok) throw new Error(); return r.json(); })
+          .then(userData => { setUser(userData); setAuthed(true); })
+          .catch(() => { localStorage.removeItem(TOKEN_KEY); });
+      }
+    }, []);
+
+    function handleLogin(t, u) {
+      setToken(t); setBackendUrl(u);
+      fetch(`${u}/auth/me`, { headers: { Authorization: `Bearer ${t}` } })
+        .then(r => r.json()).then(userData => { setUser(userData); setAuthed(true); });
+    }
+
+    function handleLogout() {
+      localStorage.removeItem(TOKEN_KEY);
+      setToken(''); setUser(null); setAuthed(false);
+    }
+
+    if (!authed) return <Login backendUrl={backendUrl} setBackendUrl={setBackendUrl} onLogin={handleLogin} />;
+
+    return (
+      <div className="layout">
+        <Sidebar view={view} setView={v => { setView(v); setSelectedJobId(null); }} onLogout={handleLogout} />
+        <main className="content">
+          {view === 'meetings' && <MeetingsList token={token} backendUrl={backendUrl} onSelect={id => { setSelectedJobId(id); setView('detail'); }} />}
+          {view === 'detail' && <TranscriptDetail token={token} backendUrl={backendUrl} jobId={selectedJobId} onBack={() => setView('meetings')} />}
+          {view === 'settings' && <SettingsPage token={token} backendUrl={backendUrl} user={user} onLogout={handleLogout} />}
+        </main>
+      </div>
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

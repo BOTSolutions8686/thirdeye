@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "ThirdEye",
+  "version": "0.1.0",
+  "description": "Google Meet transcription assistant",
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "storage",
+    "tabCapture",
+    "offscreen"
+  ],
+  "host_permissions": ["https://meet.google.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://meet.google.com/*"],
+      "js": ["content_script.js"]
+    }
+  ],
+  "icons": {}
+}

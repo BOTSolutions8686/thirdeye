@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ThirdEye Recorder — BOT Solutions</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Inter', sans-serif; box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f5f7fa; color: #1a1a2e; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+
+    .card { background: white; border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+    .input { background: white; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; font-size: 14px; color: #1a1a2e; outline: none; width: 100%; transition: border-color 0.15s; font-family: inherit; }
+    .input:focus { border-color: #1a6fc4; box-shadow: 0 0 0 3px rgba(26,111,196,0.1); }
+    .label { font-size: 12px; color: #64748b; font-weight: 500; margin-bottom: 6px; display: block; }
+
+    .btn { border: none; border-radius: 6px; padding: 12px 20px; font-size: 14px; font-weight: 600; cursor: pointer; transition: all 0.15s; font-family: inherit; width: 100%; }
+    .btn-primary { background: #1a6fc4; color: white; }
+    .btn-primary:hover { background: #1558a0; }
+    .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
+    .btn-danger { background: #dc2626; color: white; }
+    .btn-danger:hover { background: #b91c1c; }
+    .btn-secondary { background: white; color: #64748b; border: 1px solid #e2e8f0; }
+    .btn-secondary:hover { border-color: #1a6fc4; color: #1a6fc4; }
+
+    .timer { font-size: 52px; font-weight: 300; letter-spacing: -2px; color: #1a1a2e; font-variant-numeric: tabular-nums; }
+
+    .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #dc2626; display: inline-block; animation: pulse 1.5s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+    .indicator { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #64748b; }
+    .ind-dot { width: 6px; height: 6px; border-radius: 50%; background: #e2e8f0; }
+    .ind-dot.active { background: #16a34a; animation: pulse 1.5s infinite; }
+
+    .transcript-box { background: #f5f7fa; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; max-height: 280px; overflow-y: auto; }
+    .transcript-box pre { font-size: 13px; color: #1a1a2e; white-space: pre-wrap; line-height: 1.8; font-family: inherit; }
+
+    .status-icon { width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 24px; margin: 0 auto 16px; }
+    .status-success { background: #dcfce7; }
+    .status-error-bg { background: #fee2e2; }
+
+    .spin { animation: spin 1s linear infinite; display: inline-block; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+    .step-hint { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; padding: 12px 14px; font-size: 12px; color: #1e40af; line-height: 1.6; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card" style="width: 100%; max-width: 460px; padding: 32px;">
+
+    <!-- Header -->
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 28px;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <img src="https://botsolutions.tech/assets/img/botsolutionslogo.png" style="width: 30px; height: 30px; object-fit: contain;"
+          onerror="this.style.display='none'; document.getElementById('rec-logo-fb').style.display='flex'">
+        <div id="rec-logo-fb" style="display:none; width:30px; height:30px; background:#1a6fc4; border-radius:6px; align-items:center; justify-content:center; color:white; font-weight:700; font-size:11px;">3E</div>
+        <div>
+          <div style="font-weight: 700; font-size: 15px; color: #1a1a2e; line-height: 1.2;">ThirdEye</div>
+          <div style="font-size: 10px; color: #94a3b8; line-height: 1.2;">Meeting Recorder</div>
+        </div>
+      </div>
+      <a href="/" style="font-size: 12px; color: #64748b; text-decoration: none; display: flex; align-items: center; gap: 4px;">
+        ← Dashboard
+      </a>
+    </div>
+
+    <!-- Setup section -->
+    <div id="setup-section">
+      <div style="margin-bottom: 16px;">
+        <label class="label">Backend URL</label>
+        <input class="input" id="backend-url" type="text" placeholder="http://localhost:8000" style="font-family: monospace;" />
+      </div>
+      <div style="margin-bottom: 20px;">
+        <label class="label">Meeting Title <span style="color: #94a3b8; font-weight: 400;">(optional)</span></label>
+        <input class="input" id="meeting-title" type="text" placeholder="e.g. Weekly Standup" />
+      </div>
+      <button class="btn btn-primary" onclick="startRecording()">🎙 Start Recording</button>
+      <p id="setup-error" style="font-size: 13px; color: #dc2626; background: #fee2e2; padding: 10px 12px; border-radius: 6px; margin-top: 12px; display: none;"></p>
+      <div class="step-hint">
+        <strong>📌 Before recording:</strong> Use your MacBook's speakers (not headphones) so the microphone can capture all meeting participants.
+      </div>
+    </div>
+
+    <!-- Recording section -->
+    <div id="recording-section" style="display: none; text-align: center;">
+      <div style="display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 24px;">
+        <span class="rec-dot"></span>
+        <span style="font-size: 14px; color: #dc2626; font-weight: 600;">Recording</span>
+      </div>
+      <div class="timer" id="timer">00:00</div>
+      <div style="display: flex; justify-content: center; gap: 24px; margin: 20px 0 28px;">
+        <div class="indicator">
+          <div class="ind-dot active" id="mic-indicator"></div>
+          <span>Microphone active</span>
+        </div>
+      </div>
+      <button class="btn btn-danger" onclick="stopRecording()">■ Stop & Transcribe</button>
+      <p style="font-size: 12px; color: #94a3b8; margin-top: 12px;">Transcript will be emailed when ready</p>
+    </div>
+
+    <!-- Processing section -->
+    <div id="processing-section" style="display: none; text-align: center; padding: 24px 0;">
+      <div style="width: 44px; height: 44px; margin: 0 auto 20px; border: 3px solid #bfdbfe; border-top: 3px solid #1a6fc4; border-radius: 50;" class="spin"></div>
+      <p style="font-size: 16px; font-weight: 600; color: #1a1a2e; margin-bottom: 8px;" id="processing-label">Uploading...</p>
+      <p style="font-size: 13px; color: #64748b;">This may take a few minutes. You can close this tab — you'll receive an email when done.</p>
+    </div>
+
+    <!-- Result section -->
+    <div id="result-section" style="display: none;">
+      <div class="status-icon status-success" style="margin-bottom: 16px;">✅</div>
+      <h3 style="font-size: 17px; font-weight: 700; text-align: center; margin-bottom: 4px;">Transcript Ready</h3>
+      <p style="font-size: 13px; color: #64748b; text-align: center; margin-bottom: 20px;">A copy has been sent to your email.</p>
+      <div class="transcript-box" style="margin-bottom: 16px;">
+        <pre id="transcript-text"></pre>
+      </div>
+      <div style="display: flex; gap: 8px;">
+        <button class="btn btn-secondary" onclick="copyTranscript()" style="flex: 1; padding: 9px;" id="copy-btn">Copy</button>
+        <button class="btn btn-primary" onclick="resetRecorder()" style="flex: 1; padding: 9px;">New Recording</button>
+      </div>
+    </div>
+
+    <!-- Error section -->
+    <div id="error-section" style="display: none;">
+      <div class="status-icon status-error-bg" style="margin-bottom: 16px;">❌</div>
+      <h3 style="font-size: 17px; font-weight: 700; text-align: center; margin-bottom: 8px;">Something went wrong</h3>
+      <p id="error-text" style="font-size: 13px; color: #64748b; text-align: center; margin-bottom: 20px;"></p>
+      <button class="btn btn-secondary" onclick="resetRecorder()">Try Again</button>
+    </div>
+
+  </div>
+
+  <script>
+    const API_KEY_STORAGE = 'thirdeye_api_key';
+    const URL_STORAGE = 'thirdeye_backend_url';
+
+    let micRecorder = null;
+    let micChunks = [];
+    let timerInterval = null;
+    let seconds = 0;
+    let currentTranscript = '';
+    let backendUrl = '';
+    let apiKey = '';
+    let meetingTitle = '';
+
+    window.onload = function() {
+      const savedUrl = localStorage.getItem('thirdeye_url') || localStorage.getItem('thirdeye_backend_url');
+      if (savedUrl) document.getElementById('backend-url').value = savedUrl;
+    };
+
+    function showSection(id) {
+      ['setup-section', 'recording-section', 'processing-section', 'result-section', 'error-section']
+        .forEach(s => document.getElementById(s).style.display = s === id ? 'block' : 'none');
+    }
+
+    function showError(msg) {
+      document.getElementById('error-text').textContent = msg;
+      showSection('error-section');
+    }
+
+    function updateTimer() {
+      seconds++;
+      const m = String(Math.floor(seconds / 60)).padStart(2, '0');
+      const s = String(seconds % 60).padStart(2, '0');
+      document.getElementById('timer').textContent = `${m}:${s}`;
+    }
+
+    async function startRecording() {
+      const urlInput = document.getElementById('backend-url').value.trim().replace(/\/$/, '');
+      const titleInput = document.getElementById('meeting-title').value.trim();
+
+      if (!urlInput) {
+        const err = document.getElementById('setup-error');
+        err.textContent = 'Backend URL is required.';
+        err.style.display = 'block';
+        return;
+      }
+
+      document.getElementById('setup-error').style.display = 'none';
+
+      // Test connection
+      try {
+        const health = await fetch(`${urlInput}/health`);
+        if (!health.ok) throw new Error();
+      } catch {
+        const err = document.getElementById('setup-error');
+        err.textContent = 'Cannot reach backend. Check the URL and server status.';
+        err.style.display = 'block';
+        return;
+      }
+
+      backendUrl = urlInput;
+      meetingTitle = titleInput || 'Meet Recording';
+      localStorage.setItem('thirdeye_url', urlInput);
+
+      micChunks = [];
+
+      try {
+        const micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            sampleRate: 44100
+          },
+          video: false
+        });
+
+        micRecorder = new MediaRecorder(micStream, { mimeType: 'audio/webm' });
+        micRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) micChunks.push(e.data); };
+        micRecorder.start(5000);
+
+        seconds = 0;
+        timerInterval = setInterval(updateTimer, 1000);
+        showSection('recording-section');
+
+      } catch (err) {
+        const e = document.getElementById('setup-error');
+        e.textContent = 'Microphone access denied. Please allow microphone permission and try again.';
+        e.style.display = 'block';
+      }
+    }
+
+    function stopRecording() {
+      clearInterval(timerInterval);
+      document.getElementById('processing-label').textContent = 'Uploading...';
+      showSection('processing-section');
+
+      micRecorder.onstop = () => {
+        const micBlob = new Blob(micChunks, { type: 'audio/webm' });
+        console.log('Audio size:', micBlob.size, 'bytes');
+        uploadRecording(micBlob);
+      };
+      micRecorder.stop();
+    }
+
+    async function uploadRecording(audioBlob) {
+      try {
+        const jobRes = await fetch(`${backendUrl}/jobs/start`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ meeting_title: meetingTitle })
+        });
+        if (!jobRes.ok) throw new Error('Failed to create job');
+        const job = await jobRes.json();
+
+        const form = new FormData();
+        form.append('file', audioBlob, 'recording.webm');
+        const uploadRes = await fetch(`${backendUrl}/jobs/${job.id}/upload`, {
+          method: 'POST',
+          body: form
+        });
+        if (!uploadRes.ok) throw new Error('Failed to upload audio');
+
+        document.getElementById('processing-label').textContent = 'Transcribing...';
+        pollStatus(job.id);
+
+      } catch (err) {
+        showError(err.message);
+      }
+    }
+
+    async function pollStatus(jobId) {
+      const maxAttempts = 60;
+      let attempts = 0;
+      const poll = async () => {
+        if (attempts >= maxAttempts) { showError('Transcription timed out.'); return; }
+        attempts++;
+        try {
+          const res = await fetch(`${backendUrl}/jobs/${jobId}/status`);
+          const data = await res.json();
+          if (data.status === 'COMPLETED') {
+            currentTranscript = data.transcript_text || '';
+            document.getElementById('transcript-text').textContent = currentTranscript;
+            showSection('result-section');
+            return;
+          }
+          if (data.status === 'ERROR') { showError(data.error_message || 'Transcription failed.'); return; }
+          setTimeout(poll, 15000);
+        } catch { setTimeout(poll, 15000); }
+      };
+      setTimeout(poll, 15000);
+    }
+
+    function copyTranscript() {
+      navigator.clipboard.writeText(currentTranscript);
+      document.getElementById('copy-btn').textContent = '✓ Copied';
+      setTimeout(() => document.getElementById('copy-btn').textContent = 'Copy', 2000);
+    }
+
+    function resetRecorder() {
+      micChunks = [];
+      seconds = 0;
+      currentTranscript = '';
+      micRecorder = null;
+      document.getElementById('timer').textContent = '00:00';
+      showSection('setup-section');
+    }
+  </script>
+</body>
+</html>
